@@ -129,6 +129,115 @@ namespace engine
         return Tensor(storage_, std::move(new_shape), std::move(new_strides), offset_, dtype_);
     }
 
+    Tensor Tensor::reshape(std::vector<std::int64_t> new_shape) const
+    {
+        std::int64_t negative_index = -1;
+        std::int64_t multiple = 1;
+
+        for(std::size_t i = 0; i < new_shape.size(); i++)
+        {
+            if(new_shape[i] < 0)
+            {
+                if(new_shape[i] != -1)
+                {
+                    throw std::invalid_argument("reshape: negative dimension other than -1");
+                }
+                if(negative_index != -1)
+                {
+                    throw std::invalid_argument("reshape: only one -1 dimension is allowed");
+                }
+                negative_index = static_cast<std::int64_t>(i);
+            }
+            else
+            {
+                multiple *= new_shape[i];
+            }
+        }
+
+        if(negative_index != -1)
+        {
+            if(multiple == 0 || numel_ % multiple != 0)
+            {
+                throw std::invalid_argument("reshape: cannot infer -1 dimension");
+            }
+            new_shape[static_cast<std::size_t>(negative_index)] = numel_ / multiple;
+        }
+
+        // contiguous() returns *this (shared storage) when no copy is needed,
+        // so a contiguous input gives a view and a strided one gives a copy.
+        return contiguous().view(std::move(new_shape));
+    }
+
+    Tensor Tensor::permute(std::vector<std::int64_t> dims) const
+    {
+        if(static_cast<std::int64_t>(dims.size()) != rank())
+        {
+            throw std::invalid_argument("permute: number of dims must equal the tensor rank");
+        }
+
+        std::vector<std::int64_t> new_shape(dims.size());
+        std::vector<std::int64_t> new_strides(dims.size());
+        std::vector<bool> seen(dims.size(), false);
+
+        for(std::size_t i = 0; i < dims.size(); i++)
+        {
+            const std::int64_t d = dims[i];
+            if(d < 0 || d >= rank())
+            {
+                throw std::out_of_range("permute: dimension index out of range");
+            }
+
+            const auto ud = static_cast<std::size_t>(d);
+            if(seen[ud])
+            {
+                throw std::invalid_argument("permute: repeated dimension");
+            }
+            seen[ud] = true;
+
+            new_shape[i] = shape_[ud];
+            new_strides[i] = strides_[ud];
+        }
+
+        return Tensor(storage_, std::move(new_shape), std::move(new_strides), offset_, dtype_);
+    }
+
+    Tensor Tensor::slice(std::int64_t dim, std::int64_t start, std::int64_t end, std::int64_t step) const
+    {
+        if(dim < 0 || dim >= rank())
+        {
+            throw std::out_of_range("slice: dimension index out of range");
+        }
+        if(step <= 0)
+        {
+            throw std::invalid_argument("slice: step must be positive");
+        }
+
+        const auto ud = static_cast<std::size_t>(dim);
+        const std::int64_t size = shape_[ud];
+
+        // Python-style: negative indexes count from the end, then clamp to [0, size].
+        auto normalize = [size](std::int64_t index)
+        {
+            if(index < 0)
+            {
+                index += size;
+            }
+            return std::clamp(index, std::int64_t{0}, size);
+        };
+        start = normalize(start);
+        end = normalize(end);
+
+        const std::int64_t length = end > start ? (end - start + step - 1) / step : 0;
+
+        std::vector<std::int64_t> new_shape = shape_;
+        std::vector<std::int64_t> new_strides = strides_;
+        new_shape[ud] = length;
+        new_strides[ud] = strides_[ud] * step;
+        const std::int64_t new_offset = offset_ + start * strides_[ud];
+
+        return Tensor(storage_, std::move(new_shape), std::move(new_strides), new_offset, dtype_);
+    }
+
     Tensor Tensor::transpose(std::vector<std::int64_t> indexes) const
     {
         if(indexes.size() != 2)

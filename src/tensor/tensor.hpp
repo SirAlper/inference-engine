@@ -22,7 +22,10 @@ namespace engine
             static Tensor empty(std::vector<std::int64_t> shape, DType dtype);
             static Tensor zeros(std::vector<std::int64_t> shape, DType dtype);
             Tensor view(std::vector<std::int64_t> new_shape) const;
+            Tensor reshape(std::vector<std::int64_t> new_shape) const;
             Tensor transpose(std::vector<std::int64_t> indexes) const;
+            Tensor permute(std::vector<std::int64_t> dims) const;
+            Tensor slice(std::int64_t dim, std::int64_t start, std::int64_t end, std::int64_t step = 1) const;
             Tensor contiguous() const;
 
             const std::vector<std::int64_t>& shape()   const noexcept { return shape_; }

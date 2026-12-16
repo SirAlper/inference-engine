@@ -8,10 +8,10 @@ Each milestone ends with something that can be verified: a test against a refere
 - [x] `DType`: `float32` and `int64`, with `dtype_size`, `dtype_name` and the compile-time `dtype_of<T>` mapping.
 - [x] `Tensor` basics: shape, row-major strides, `numel`/`nbytes`, shared storage plus element offset.
 - [x] `Tensor::data<T>()`: typed element access with a run-time dtype check.
-- [ ] `Tensor` factories (`zeros`, `from_vector`).
-- [ ] Zero-copy views (reshape, transpose, slice), `is_contiguous()` and `contiguous()`.
+- [x] `Tensor` factories (`empty`, `zeros`, `from_vector`).
+- [x] Zero-copy views (`view`, `reshape`, `transpose`, `permute`, `slice`), `is_contiguous()` and `contiguous()`.
 - Reference (unoptimized) operators in `ops/`, written for clarity rather than speed. They serve as the correctness baseline for every later optimization.
-- First unit tests with GoogleTest.
+- [x] Unit tests with GoogleTest for `Storage`, `DType` and `Tensor`.
 
 ## 2. ONNX loader — *planned*
 

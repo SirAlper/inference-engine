@@ -14,7 +14,7 @@ Everything except the command-line tool lives in a single static library, `engin
 
 | Module | Responsibility | Status |
 | --- | --- | --- |
-| `tensor/` | `Storage` (owned, aligned memory) and `Tensor` (typed, shaped view over a storage) | in progress |
+| `tensor/` | `Storage` (owned, aligned memory) and `Tensor` (typed, shaped view over a storage) | done |
 | `loader/` | Parses `.onnx` files into the engine's graph representation | planned |
 | `graph/` | Nodes, edges, initializers (weights), topological order | planned |
 | `ops/` | Operator implementations; all math lives here | planned |
@@ -64,7 +64,7 @@ When `ENGINE_ENABLE_AVX2` is on, `engine_core` is compiled with `-mavx2 -mfma` a
 - `dtype_size(DType)` returns the element size in bytes, and `dtype_name(DType)` returns `"float32"` / `"int64"`. Both are `constexpr`.
 - `dtype_of<T>` / `dtype_of_v<T>` map a C++ type to its `DType` at compile time: `float` → `Float32`, `std::int64_t` → `Int64`. The primary template has no definition, so an unsupported type such as `double` fails to compile instead of being accepted silently.
 
-### Tensor *(in progress)*
+### Tensor
 
 `Tensor` (`src/tensor/tensor.hpp`) is a non-templated class whose element type is chosen at run time.
 
@@ -89,9 +89,31 @@ There are two overloads. On a `const Tensor`, `data<T>() const` returns `const T
 
 Since the storage base is 64-byte aligned and the offset is a whole number of elements, the pointer returned for a tensor with offset 0 is 64-byte aligned.
 
-#### Views *(planned)*
+#### Factories
 
-Because several tensors can point at the same `Storage` with different offsets, shapes and strides, operations such as reshape, transpose and slicing can produce **views without copying** any data. The `Storage` is freed when the last tensor referring to it goes away.
+- `Tensor::empty(shape, dtype)` allocates without initializing the memory.
+- `Tensor::zeros(shape, dtype)` allocates and fills the bytes with zero.
+- `Tensor::from_vector(values, shape)` takes the dtype from the vector's element type (`dtype_of_v<V>`) and copies the values in row-major order. It throws `std::invalid_argument` if `values.size()` does not equal the shape's element count.
+
+#### Views
+
+Several tensors can point at the same `Storage` with different offsets, shapes and strides. The operations below build a new `Tensor` over the **same** storage, so they copy no data, and a write through one tensor is visible through the others. The `Storage` is freed when the last tensor referring to it goes away.
+
+| Operation | What changes | Errors |
+|---|---|---|
+| `view(shape)` | shape, row-major strides for it | `invalid_argument` if the tensor is not contiguous or the element count differs |
+| `reshape(shape)` | like `view`; one dimension may be `-1` and is inferred | `invalid_argument` for two `-1`s, other negative dims, or a count that does not fit |
+| `transpose({a, b})` | swaps the shape and stride of dims `a` and `b` | `out_of_range` for a bad dim, `invalid_argument` unless exactly two dims are given |
+| `permute(dims)` | reorders shape and strides: new dim `i` is old dim `dims[i]` | `invalid_argument` for a wrong length or a repeated dim, `out_of_range` for a bad dim |
+| `slice(dim, start, end, step = 1)` | `shape[dim] = ceil((end - start) / step)`, `stride[dim] *= step`, `offset += start * stride[dim]` | `out_of_range` for a bad dim, `invalid_argument` for `step <= 0` |
+
+`slice` follows Python indexing: negative `start`/`end` count from the end of the dimension and both are clamped to `[0, size]`, so an empty range gives a dimension of size 0 instead of an error.
+
+`is_contiguous()` reports whether the strides are the row-major strides for the shape (dimensions of size 1 are ignored, and empty or scalar tensors are always contiguous). The offset does not matter: a row slice is still contiguous.
+
+`contiguous()` returns `*this` (sharing storage) when the tensor is already contiguous. Otherwise it allocates a new tensor and copies the elements in logical order, walking an index vector like an odometer and copying `dtype_size` bytes per element.
+
+`reshape` is `contiguous().view(shape)` after resolving `-1`: a contiguous input gives a view, and a strided input (for example after `transpose`) gives a copy. `view` never copies and throws instead.
 
 `Tensor` holds no math. Arithmetic and every other operator live in `ops/`, which keeps the data container small and lets operators evolve (naive first, SIMD later) without changing the tensor API.
 

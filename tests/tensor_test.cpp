@@ -272,3 +272,170 @@ TEST(TensorTest, ContiguousOnContiguousSharesStorage)
 }
 
 
+namespace
+{
+    // Reads element (i, j) of a 2-D float tensor through its strides and offset.
+    float at2(const engine::Tensor& t, std::int64_t i, std::int64_t j)
+    {
+        const float* p = t.data<float>();
+        return p[i * t.strides()[0] + j * t.strides()[1]];
+    }
+}
+
+TEST(TensorTest, ReshapeContiguousSharesStorage)
+{
+    std::vector<float> values{1,2,3,4,5,6};
+    engine::Tensor t = engine::Tensor::from_vector(values, {2,3});
+    engine::Tensor r = t.reshape({3,2});
+
+    const std::vector<std::int64_t> expected_shape{3,2};
+    const std::vector<std::int64_t> expected_strides{2,1};
+    EXPECT_EQ(r.shape(), expected_shape);
+    EXPECT_EQ(r.strides(), expected_strides);
+    EXPECT_EQ(r.data<float>(), t.data<float>());
+
+    r.data<float>()[0] = 42.0f;
+    EXPECT_EQ(t.data<float>()[0], 42.0f);
+}
+
+TEST(TensorTest, ReshapeNonContiguousCopies)
+{
+    std::vector<float> values{1,2,3,4,5,6};
+    engine::Tensor t = engine::Tensor::from_vector(values, {2,3});
+    engine::Tensor tt = t.transpose({0,1});
+    engine::Tensor r = tt.reshape({6});
+
+    EXPECT_NE(r.data<float>(), t.data<float>());
+    EXPECT_TRUE(r.is_contiguous());
+
+    const std::vector<float> expected{1,4,2,5,3,6};
+    const float* p = r.data<float>();
+    for(std::size_t i = 0; i < expected.size(); i++)
+    {
+        EXPECT_EQ(p[i], expected[i]);
+    }
+}
+
+TEST(TensorTest, ReshapeInfersMinusOne)
+{
+    engine::Tensor t({2,6}, engine::DType::Float32);
+
+    const std::vector<std::int64_t> expected_a{3,4};
+    EXPECT_EQ(t.reshape({3,-1}).shape(), expected_a);
+
+    const std::vector<std::int64_t> expected_b{12};
+    EXPECT_EQ(t.reshape({-1}).shape(), expected_b);
+
+    engine::Tensor empty({0,3}, engine::DType::Float32);
+    const std::vector<std::int64_t> expected_c{0,3};
+    EXPECT_EQ(empty.reshape({-1,3}).shape(), expected_c);
+}
+
+TEST(TensorTest, ReshapeInvalidThrows)
+{
+    engine::Tensor t({2,6}, engine::DType::Float32);
+
+    EXPECT_THROW(t.reshape({-1,-1}), std::invalid_argument);
+    EXPECT_THROW(t.reshape({-2,6}), std::invalid_argument);
+    EXPECT_THROW(t.reshape({5,-1}), std::invalid_argument);
+    EXPECT_THROW(t.reshape({5,3}), std::invalid_argument);
+    EXPECT_THROW(t.reshape({0,-1}), std::invalid_argument);
+}
+
+TEST(TensorTest, PermuteReordersShapeAndStrides)
+{
+    engine::Tensor t({2,3,4}, engine::DType::Float32);
+    engine::Tensor p = t.permute({2,0,1});
+
+    const std::vector<std::int64_t> expected_shape{4,2,3};
+    const std::vector<std::int64_t> expected_strides{1,12,4};
+    EXPECT_EQ(p.shape(), expected_shape);
+    EXPECT_EQ(p.strides(), expected_strides);
+    EXPECT_FALSE(p.is_contiguous());
+    EXPECT_EQ(p.data<float>(), t.data<float>());
+}
+
+TEST(TensorTest, PermuteThenContiguousMatchesTranspose)
+{
+    std::vector<float> values{0,1,2,3,4,5,6,7,8,9,10,11};
+    engine::Tensor t = engine::Tensor::from_vector(values, {2,2,3});
+
+    engine::Tensor a = t.permute({2,1,0}).contiguous();
+    engine::Tensor b = t.transpose({0,2}).contiguous();
+
+    EXPECT_EQ(a.shape(), b.shape());
+    for(std::int64_t i = 0; i < a.numel(); i++)
+    {
+        EXPECT_EQ(a.data<float>()[i], b.data<float>()[i]);
+    }
+}
+
+TEST(TensorTest, PermuteInvalidThrows)
+{
+    engine::Tensor t({2,3,4}, engine::DType::Float32);
+
+    EXPECT_THROW(t.permute({0,1}), std::invalid_argument);
+    EXPECT_THROW(t.permute({0,1,1}), std::invalid_argument);
+    EXPECT_THROW(t.permute({0,1,3}), std::out_of_range);
+    EXPECT_THROW(t.permute({-1,0,1}), std::out_of_range);
+}
+
+TEST(TensorTest, SliceRowsSharesStorage)
+{
+    std::vector<float> values{1,2,3,4,5,6,7,8,9,10,11,12};
+    engine::Tensor t = engine::Tensor::from_vector(values, {4,3});
+    engine::Tensor s = t.slice(0, 1, 3);
+
+    const std::vector<std::int64_t> expected_shape{2,3};
+    EXPECT_EQ(s.shape(), expected_shape);
+    EXPECT_EQ(s.offset(), 3);
+    EXPECT_TRUE(s.is_contiguous());
+    EXPECT_EQ(at2(s, 0, 0), 4.0f);
+    EXPECT_EQ(at2(s, 1, 2), 9.0f);
+
+    s.data<float>()[0] = 42.0f;
+    EXPECT_EQ(t.data<float>()[3], 42.0f);
+}
+
+TEST(TensorTest, SliceColumnsWithStep)
+{
+    std::vector<float> values{1,2,3,4,5,6,7,8,9,10,11,12};
+    engine::Tensor t = engine::Tensor::from_vector(values, {3,4});
+    engine::Tensor s = t.slice(1, 0, 4, 2);
+
+    const std::vector<std::int64_t> expected_shape{3,2};
+    const std::vector<std::int64_t> expected_strides{4,2};
+    EXPECT_EQ(s.shape(), expected_shape);
+    EXPECT_EQ(s.strides(), expected_strides);
+    EXPECT_FALSE(s.is_contiguous());
+
+    engine::Tensor c = s.contiguous();
+    const std::vector<float> expected{1,3,5,7,9,11};
+    for(std::size_t i = 0; i < expected.size(); i++)
+    {
+        EXPECT_EQ(c.data<float>()[i], expected[i]);
+    }
+}
+
+TEST(TensorTest, SliceNegativeAndClampedBounds)
+{
+    std::vector<float> values{0,1,2,3,4,5};
+    engine::Tensor t = engine::Tensor::from_vector(values, {6});
+
+    engine::Tensor last_two = t.slice(0, -2, 100);
+    const std::vector<std::int64_t> expected_shape{2};
+    EXPECT_EQ(last_two.shape(), expected_shape);
+    EXPECT_EQ(last_two.data<float>()[0], 4.0f);
+
+    EXPECT_EQ(t.slice(0, 4, 2).numel(), 0);
+    EXPECT_EQ(t.slice(0, 1, 6, 4).numel(), 2);
+}
+
+TEST(TensorTest, SliceInvalidThrows)
+{
+    engine::Tensor t({2,3}, engine::DType::Float32);
+
+    EXPECT_THROW(t.slice(2, 0, 1), std::out_of_range);
+    EXPECT_THROW(t.slice(-1, 0, 1), std::out_of_range);
+    EXPECT_THROW(t.slice(0, 0, 1, 0), std::invalid_argument);
+}
