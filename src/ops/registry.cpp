@@ -1,0 +1,53 @@
+#include "ops/registry.hpp"
+
+#include <stdexcept>
+#include <utility>
+
+#include "ops/elementwise.hpp"
+
+namespace engine
+{
+    void OpRegistry::add(std::string name, std::unique_ptr<Op> op)
+    {
+        if(op == nullptr)
+        {
+            throw std::invalid_argument("OpRegistry: null op for " + name);
+        }
+        if(contains(name))
+        {
+            throw std::invalid_argument("OpRegistry: operator already registered: " + name);
+        }
+        ops_.emplace(std::move(name), std::move(op));
+    }
+
+    bool OpRegistry::contains(std::string_view name) const
+    {
+        return ops_.find(name) != ops_.end();
+    }
+
+    const Op& OpRegistry::get(std::string_view name) const
+    {
+        auto it = ops_.find(name);
+        if(it == ops_.end())
+        {
+            throw std::invalid_argument("unsupported operator: " + std::string(name));
+        }
+        return *it->second;
+    }
+
+    std::vector<std::string> OpRegistry::names() const
+    {
+        std::vector<std::string> result;
+        result.reserve(ops_.size());
+        for(const auto& entry : ops_)
+        {
+            result.push_back(entry.first);
+        }
+        return result;
+    }
+
+    void register_builtin_ops(OpRegistry& registry)
+    {
+        register_elementwise_ops(registry);
+    }
+}

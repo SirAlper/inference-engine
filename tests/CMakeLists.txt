@@ -5,6 +5,8 @@ add_executable(engine_tests
     storage_test.cpp
     dtype_test.cpp
     tensor_test.cpp
+    ops_core_test.cpp
+    elementwise_test.cpp
 )
 
 target_link_libraries(engine_tests PRIVATE engine_core engine_warnings GTest::gtest_main)

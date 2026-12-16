@@ -11,7 +11,12 @@ Each milestone ends with something that can be verified: a test against a refere
 - [x] `Tensor` factories (`empty`, `zeros`, `from_vector`).
 - [x] Zero-copy views (`view`, `reshape`, `transpose`, `permute`, `slice`), `is_contiguous()` and `contiguous()`.
 - Reference (unoptimized) operators in `ops/`, written for clarity rather than speed. They serve as the correctness baseline for every later optimization.
-- [x] Unit tests with GoogleTest for `Storage`, `DType` and `Tensor`.
+  - [x] `Op` interface (`infer` + `run`), `Attributes`, `OpRegistry`.
+  - [x] NumPy broadcasting; Add, Sub, Mul, Div, Relu (float32 and int64).
+  - [ ] MatMul and Gemm (`transA`/`transB`, `alpha`, `beta`).
+  - [ ] Reshape, Flatten, Transpose.
+  - [ ] Softmax (numerically stable: subtract the max).
+- [x] Unit tests with GoogleTest for `Storage`, `DType`, `Tensor` and the operators.
 
 ## 2. ONNX loader — *planned*
 

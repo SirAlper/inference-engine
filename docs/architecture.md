@@ -17,7 +17,7 @@ Everything except the command-line tool lives in a single static library, `engin
 | `tensor/` | `Storage` (owned, aligned memory) and `Tensor` (typed, shaped view over a storage) | done |
 | `loader/` | Parses `.onnx` files into the engine's graph representation | planned |
 | `graph/` | Nodes, edges, initializers (weights), topological order | planned |
-| `ops/` | Operator implementations; all math lives here | planned |
+| `ops/` | Operator interface, registry and implementations; all math lives here | in progress |
 | `runtime/` | Executor; later the thread pool and memory planner | planned |
 
 ## Build targets
@@ -116,6 +116,44 @@ Several tensors can point at the same `Storage` with different offsets, shapes a
 `reshape` is `contiguous().view(shape)` after resolving `-1`: a contiguous input gives a view, and a strided input (for example after `transpose`) gives a copy. `view` never copies and throws instead.
 
 `Tensor` holds no math. Arithmetic and every other operator live in `ops/`, which keeps the data container small and lets operators evolve (naive first, SIMD later) without changing the tensor API.
+
+## Operators
+
+All math lives in `src/ops/`. The first implementations are naive reference kernels, written for clarity. They are the correctness baseline that later SIMD and multithreaded kernels are tested against.
+
+### The `Op` interface
+
+`Op` (`ops/op.hpp`) is an abstract class with two methods:
+
+```cpp
+std::vector<TensorSpec> infer(std::span<const TensorSpec> inputs, const Attributes& attrs) const;
+std::vector<Tensor>     run  (std::span<const Tensor>     inputs, const Attributes& attrs) const;
+```
+
+- `TensorSpec` is `{shape, dtype}`: what is known about a tensor before any data exists. `infer` computes output shapes and dtypes from it alone, so the graph can be checked and its memory planned without running anything. `run` calls `infer` itself, so both paths share the same validation.
+- Inputs may be non-contiguous views (transposed, sliced, broadcast); kernels read them through their strides and offset. Outputs are always new, contiguous tensors.
+- An `Op` has no per-node state. Everything that differs between two nodes of the same type comes in through the inputs and `Attributes`, so one instance serves every node.
+- Errors: a wrong input count, mismatched dtypes or incompatible shapes throw `std::invalid_argument` with the operator's name in the message.
+
+`Attributes` (`ops/attributes.hpp`) is a name → `std::variant<int64, float, string, vector<int64>, vector<float>>` map, matching the ONNX attribute kinds the engine needs. `get<T>(name)` throws if the attribute is missing or has another type; `get_or<T>(name, fallback)` covers optional attributes.
+
+### Registry
+
+`OpRegistry` (`ops/registry.hpp`) maps an ONNX `op_type` such as `"Add"` to its `Op`. `get` on an unknown name throws `std::invalid_argument("unsupported operator: <name>")`, so an unsupported model fails with a clear message.
+
+Operators are registered by an explicit call, `register_builtin_ops(registry)`, rather than by static objects that register themselves at start-up. `engine_core` is a static library, and the linker only pulls in object files that something references; a file containing nothing but a self-registering static object would be dropped, and its operators would silently be missing.
+
+### Broadcasting
+
+Binary element-wise operators follow NumPy broadcasting (`ops/broadcast.hpp`). Shapes are aligned from the right; two dimensions are compatible if they are equal or one of them is 1, and missing leading dimensions count as 1. `{4, 1, 3}` with `{2, 1}` gives `{4, 2, 3}`.
+
+Broadcasting never copies. `broadcast_strides` gives each input a stride of **0** along every dimension it is stretched over, so stepping along that dimension keeps reading the same element.
+
+### Element-wise kernels
+
+Add, Sub, Mul and Div (binary, broadcasting) and Relu (unary) support `float32` and `int64`. Integer Div truncates toward zero and throws `std::domain_error` on division by zero (undefined behavior in C++); float division by zero gives `inf`/`nan` per IEEE 754.
+
+The kernels walk the output in row-major order with an index vector, like an odometer, and update each input's offset incrementally: when dimension `d` steps forward the offset grows by `stride[d]`, and when it wraps back to 0 the offset drops by `stride[d] * shape[d]`. One loop therefore handles contiguous, strided and broadcast inputs alike.
 
 ## Verification
 

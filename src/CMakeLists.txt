@@ -4,6 +4,10 @@
 add_library(engine_core STATIC
     tensor/storage.cpp
     tensor/tensor.cpp
+    ops/op.cpp
+    ops/registry.cpp
+    ops/broadcast.cpp
+    ops/elementwise.cpp
 )
 
 # Allows #include "tensor/storage.hpp"; PUBLIC so that tests/benchmarks
