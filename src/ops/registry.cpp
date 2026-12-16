@@ -4,6 +4,9 @@
 #include <utility>
 
 #include "ops/elementwise.hpp"
+#include "ops/matmul.hpp"
+#include "ops/shape_ops.hpp"
+#include "ops/softmax.hpp"
 
 namespace engine
 {
@@ -49,5 +52,8 @@ namespace engine
     void register_builtin_ops(OpRegistry& registry)
     {
         register_elementwise_ops(registry);
+        register_matmul_ops(registry);
+        register_shape_ops(registry);
+        register_softmax_ops(registry);
     }
 }

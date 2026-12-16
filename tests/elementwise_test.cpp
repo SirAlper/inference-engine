@@ -1,45 +1,14 @@
-#include "ops/registry.hpp"
-
-#include <gtest/gtest.h>
+#include "op_test_util.hpp"
 
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
-namespace
-{
-    using Shape = std::vector<std::int64_t>;
+using engine_test::expect_values;
+using engine_test::Shape;
 
-    class ElementwiseTest : public ::testing::Test
-    {
-        protected:
-            ElementwiseTest() { engine::register_builtin_ops(registry_); }
-
-            engine::Tensor run(const std::string& op, std::vector<engine::Tensor> inputs) const
-            {
-                std::vector<engine::Tensor> outputs = registry_.get(op).run(inputs, attrs_);
-                EXPECT_EQ(outputs.size(), 1u);
-                return outputs.front();
-            }
-
-            engine::OpRegistry registry_;
-            engine::Attributes attrs_;
-    };
-
-    template <typename T>
-    void expect_values(const engine::Tensor& t, const std::vector<T>& expected)
-    {
-        ASSERT_TRUE(t.is_contiguous());
-        ASSERT_EQ(t.numel(), static_cast<std::int64_t>(expected.size()));
-        const T* p = t.data<T>();
-        for(std::size_t i = 0; i < expected.size(); i++)
-        {
-            EXPECT_EQ(p[i], expected[i]) << "at index " << i;
-        }
-    }
-}
+class ElementwiseTest : public engine_test::OpTest {};
 
 TEST_F(ElementwiseTest, AddSameShape)
 {

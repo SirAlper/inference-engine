@@ -2,7 +2,7 @@
 
 Each milestone ends with something that can be verified: a test against a reference, or a model that runs end to end.
 
-## 1. Tensor, Storage and naive operators — *in progress*
+## 1. Tensor, Storage and naive operators — *done*
 
 - [x] `Storage`: 64-byte aligned, non-copyable owner of raw memory.
 - [x] `DType`: `float32` and `int64`, with `dtype_size`, `dtype_name` and the compile-time `dtype_of<T>` mapping.
@@ -13,9 +13,9 @@ Each milestone ends with something that can be verified: a test against a refere
 - Reference (unoptimized) operators in `ops/`, written for clarity rather than speed. They serve as the correctness baseline for every later optimization.
   - [x] `Op` interface (`infer` + `run`), `Attributes`, `OpRegistry`.
   - [x] NumPy broadcasting; Add, Sub, Mul, Div, Relu (float32 and int64).
-  - [ ] MatMul and Gemm (`transA`/`transB`, `alpha`, `beta`).
-  - [ ] Reshape, Flatten, Transpose.
-  - [ ] Softmax (numerically stable: subtract the max).
+  - [x] MatMul (batched, broadcasting) and Gemm (`transA`/`transB`, `alpha`, `beta`, broadcast `C`).
+  - [x] Reshape (`-1`, `0`, `allowzero`), Flatten, Transpose.
+  - [x] Softmax (opset 13 single-axis semantics, numerically stable: subtract the max).
 - [x] Unit tests with GoogleTest for `Storage`, `DType`, `Tensor` and the operators.
 
 ## 2. ONNX loader — *planned*

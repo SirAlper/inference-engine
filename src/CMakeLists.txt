@@ -8,6 +8,9 @@ add_library(engine_core STATIC
     ops/registry.cpp
     ops/broadcast.cpp
     ops/elementwise.cpp
+    ops/matmul.cpp
+    ops/shape_ops.cpp
+    ops/softmax.cpp
 )
 
 # Allows #include "tensor/storage.hpp"; PUBLIC so that tests/benchmarks

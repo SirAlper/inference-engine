@@ -17,7 +17,7 @@ Everything except the command-line tool lives in a single static library, `engin
 | `tensor/` | `Storage` (owned, aligned memory) and `Tensor` (typed, shaped view over a storage) | done |
 | `loader/` | Parses `.onnx` files into the engine's graph representation | planned |
 | `graph/` | Nodes, edges, initializers (weights), topological order | planned |
-| `ops/` | Operator interface, registry and implementations; all math lives here | in progress |
+| `ops/` | Operator interface, registry and reference implementations; all math lives here | done (naive kernels) |
 | `runtime/` | Executor; later the thread pool and memory planner | planned |
 
 ## Build targets
@@ -130,8 +130,9 @@ std::vector<TensorSpec> infer(std::span<const TensorSpec> inputs, const Attribut
 std::vector<Tensor>     run  (std::span<const Tensor>     inputs, const Attributes& attrs) const;
 ```
 
-- `TensorSpec` is `{shape, dtype}`: what is known about a tensor before any data exists. `infer` computes output shapes and dtypes from it alone, so the graph can be checked and its memory planned without running anything. `run` calls `infer` itself, so both paths share the same validation.
-- Inputs may be non-contiguous views (transposed, sliced, broadcast); kernels read them through their strides and offset. Outputs are always new, contiguous tensors.
+- `TensorSpec` is `{shape, dtype, optional value}`: what is known about a tensor before running the graph. `infer` computes output shapes and dtypes from it, so the graph can be checked and its memory planned without running anything. `run` calls `infer` itself, so both paths share the same validation.
+- `value` is filled only for tensors whose contents are known in advance, such as initializers (`constant_spec(t)`; `spec_of(t)` leaves it empty). Most ops ignore it. It exists for ops whose output **shape** depends on an input's **values**: ONNX `Reshape` takes its target shape as a tensor input, so its `infer` throws unless that input is a known constant.
+- Inputs may be non-contiguous views (transposed, sliced, broadcast); kernels read them through their strides and offset. Outputs are always contiguous. Most ops allocate a new tensor; the shape-only ops `Reshape` and `Flatten` return a view sharing the input's storage when the input is contiguous.
 - An `Op` has no per-node state. Everything that differs between two nodes of the same type comes in through the inputs and `Attributes`, so one instance serves every node.
 - Errors: a wrong input count, mismatched dtypes or incompatible shapes throw `std::invalid_argument` with the operator's name in the message.
 
@@ -154,6 +155,26 @@ Broadcasting never copies. `broadcast_strides` gives each input a stride of **0*
 Add, Sub, Mul and Div (binary, broadcasting) and Relu (unary) support `float32` and `int64`. Integer Div truncates toward zero and throws `std::domain_error` on division by zero (undefined behavior in C++); float division by zero gives `inf`/`nan` per IEEE 754.
 
 The kernels walk the output in row-major order with an index vector, like an odometer, and update each input's offset incrementally: when dimension `d` steps forward the offset grows by `stride[d]`, and when it wraps back to 0 the offset drops by `stride[d] * shape[d]`. One loop therefore handles contiguous, strided and broadcast inputs alike.
+
+### MatMul and Gemm
+
+`MatMul` follows NumPy `matmul`. The last two dims are the matrix and every dim before them is a batch dim, broadcast like an element-wise op (`{2, 1, M, K} x {3, K, N}` gives `{2, 3, M, N}`). A 1-D operand is promoted, `{K}` to `{1, K}` on the left or `{K, 1}` on the right, and the added dim is dropped from the output. It supports `float32` and `int64`.
+
+`Gemm` computes `alpha * A' * B' + beta * C` for 2-D `A` and `B` (`float32` only). `transA`/`transB` are applied with `Tensor::transpose`, a stride swap, so they cost no copy. The optional `C` must broadcast to `{M, N}` without growing it; a `{N}` bias is the common case (a Linear layer).
+
+Both share one kernel. A matrix inside a tensor is described by a base pointer, an offset and a row and a column stride, so row-major, transposed and broadcast operands are read by the same code. The loops run in `i-k-j` order: the innermost loop walks one row of `B` and one row of the output, both contiguous in the usual layout, while the textbook `i-j-k` order walks down a column of `B` and misses the cache at each step. This is still the naive reference; tiling, packing and SIMD come in the optimization stage and are tested against it.
+
+### Shape operators
+
+- `Reshape(data, shape)`: `shape` is a 1-D `int64` tensor. `-1` (at most one) is inferred from the element count; `0` copies the input dim at the same index, unless `allowzero = 1`, in which case it is a real zero-sized dim. Implemented with `Tensor::reshape`.
+- `Flatten` (attribute `axis`, default 1, range `[-rank, rank]`) gives `{prod(dims[:axis]), prod(dims[axis:])}`.
+- `Transpose` (attribute `perm`, default: reversed dims) is `permute(perm)` followed by `contiguous()`: the permute is free, and the one real copy leaves row-major data for the next op.
+
+### Softmax
+
+`Softmax` normalizes along one axis (attribute `axis`, default -1), with the opset 13 semantics. Opsets 1–12 flattened every dim from `axis` onward instead, so the loader must check the model's opset. `float32` only.
+
+It subtracts the maximum of each row before `exp`. Softmax does not change when a constant is subtracted from every input, and with the max subtracted every exponent is `<= 0`, so `exp` stays in `(0, 1]`. Without it, an input of 1000 gives `exp(1000) = inf` and the result `inf / inf = nan`.
 
 ## Verification
 
