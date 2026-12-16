@@ -11,6 +11,10 @@ add_library(engine_core STATIC
     ops/matmul.cpp
     ops/shape_ops.cpp
     ops/softmax.cpp
+    ops/constant.cpp
+    graph/graph.cpp
+    loader/onnx_loader.cpp
+    runtime/executor.cpp
 )
 
 # Allows #include "tensor/storage.hpp"; PUBLIC so that tests/benchmarks
@@ -29,5 +33,6 @@ if(ENGINE_ENABLE_AVX2)
     target_compile_definitions(engine_core PRIVATE ENGINE_HAS_AVX2=1)
 endif()
 
-# TODO: in the ONNX loader step:
-# target_link_libraries(engine_core PRIVATE onnx_proto)
+# PRIVATE: only loader/*.cpp includes onnx.pb.h, and no public header exposes an
+# onnx:: type, so protobuf stays an implementation detail of the loader.
+target_link_libraries(engine_core PRIVATE onnx_proto)

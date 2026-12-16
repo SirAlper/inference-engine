@@ -23,3 +23,8 @@ out/
 # OS files
 Thumbs.db
 .DS_Store
+
+# Python tooling (tools/.venv) and generated models (tools/export_*.py)
+tools/.venv/
+__pycache__/
+models/

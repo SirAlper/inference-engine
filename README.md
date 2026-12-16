@@ -4,7 +4,7 @@ A neural network inference engine for running ONNX models on the **CPU**, writte
 
 The goal is a small, readable engine that is accelerated with SIMD (AVX2/FMA) and multithreading, and whose correctness and speed are measured against [onnxruntime](https://onnxruntime.ai/). It sits in the same space as onnxruntime and llama.cpp, but is focused on learning and on showing how such an engine works from the ground up.
 
-> **Status:** early development. The build system and unit tests are in place. `Storage` and `DType` are written and tested. `Tensor` is complete: factories (`empty`, `zeros`, `from_vector`), typed element access (`data<T>()`), and zero-copy views (`view`, `reshape`, `transpose`, `permute`, `slice`) with `contiguous()` all work. The naive reference operators in `ops/` are done: an `Op` interface with separate shape inference, an operator registry, NumPy broadcasting, Add/Sub/Mul/Div/Relu, MatMul, Gemm, Reshape/Flatten/Transpose and Softmax. The ONNX loader is next. Nothing runs end to end yet. See [Roadmap](#roadmap).
+> **Status:** a trained MNIST MLP exported from PyTorch runs end to end and matches onnxruntime (largest logit difference below 1e-4, same predicted classes). In place: `Storage`, `DType` and a strided `Tensor` with zero-copy views; naive reference operators (Add/Sub/Mul/Div/Relu with broadcasting, MatMul, Gemm, Reshape/Flatten/Transpose, Softmax, Constant) behind an `Op` interface with shape inference; an ONNX loader into the engine's own graph representation; and a sequential executor with topological ordering and early freeing of intermediate values. CNN operators are next. See [Roadmap](#roadmap).
 
 ## Goals
 
@@ -21,6 +21,15 @@ Requires a C++20 compiler, CMake ≥ 3.25, Ninja and Protobuf. It builds on macO
 cmake --preset macos-debug        # windows-debug on Windows
 cmake --build --preset macos-debug
 ctest --preset macos-debug
+```
+
+Export the reference model and run it (the Python tools need [uv](https://docs.astral.sh/uv/); see [docs/building.md](docs/building.md#python-tools)):
+
+```sh
+uv venv --python 3.12 tools/.venv && uv pip install --python tools/.venv/bin/python -r tools/requirements.txt
+tools/.venv/bin/python -I tools/export_mnist_mlp.py              # writes models/mnist_mlp/
+build/macos-debug/cli/engine_cli inspect models/mnist_mlp/model.onnx
+build/macos-debug/cli/engine_cli run models/mnist_mlp/model.onnx models/mnist_mlp/test_data_set_0
 ```
 
 Use a `-release` preset for anything performance-related. Benchmarks are only meaningful in release builds.
@@ -41,14 +50,16 @@ Full setup instructions, including Homebrew and MSYS2 packages and VS Code confi
 inference-engine/
 ├── CMakeLists.txt       root build file
 ├── CMakePresets.json    macos-* / windows-* presets (Ninja)
-├── proto/               onnx.proto → onnx_proto library (planned)
+├── proto/               onnx.proto (from ONNX v1.23.2) → onnx_proto library
 ├── src/                 engine_core static library
 │   ├── tensor/          Storage, DType, Tensor
-│   ├── loader/          ONNX loader, the only module that uses protobuf (planned)
-│   ├── graph/           graph representation (planned)
+│   ├── loader/          ONNX loader, the only module that uses protobuf
+│   ├── graph/           Model / Graph / Node representation, support check
 │   ├── ops/             operator interface, registry and reference kernels
-│   └── runtime/         executor, thread pool, memory planner (planned)
-├── tests/               GoogleTest unit and correctness tests
+│   └── runtime/         sequential executor (thread pool, memory planner planned)
+├── cli/                 engine_cli (inspect, run)
+├── tools/               Python: export the MNIST MLP and onnxruntime reference outputs
+├── tests/               GoogleTest unit and correctness tests; data/ holds text-format test models
 ├── benchmarks/          Google Benchmark suite (planned)
 └── docs/                design and build documentation
 ```
@@ -56,8 +67,8 @@ inference-engine/
 ## Roadmap
 
 1. [x] Tensor / Storage and naive reference operators
-2. [ ] ONNX loader (protobuf)
-3. [ ] Graph and executor: run an MNIST MLP end to end
+2. [x] ONNX loader (protobuf)
+3. [x] Graph and executor: run an MNIST MLP end to end
 4. [ ] CNN operators (Conv, Pool, BatchNorm, ...): ResNet-18 / MobileNet
 5. [ ] Optimization: GEMM tiling, AVX2/FMA, thread pool, operator fusion, memory planner
 6. [ ] Benchmarks against onnxruntime and a written report of the results

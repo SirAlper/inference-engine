@@ -15,10 +15,10 @@ Everything except the command-line tool lives in a single static library, `engin
 | Module | Responsibility | Status |
 | --- | --- | --- |
 | `tensor/` | `Storage` (owned, aligned memory) and `Tensor` (typed, shaped view over a storage) | done |
-| `loader/` | Parses `.onnx` files into the engine's graph representation | planned |
-| `graph/` | Nodes, edges, initializers (weights), topological order | planned |
+| `loader/` | Parses `.onnx` files into the engine's graph representation | done |
+| `graph/` | `Model` / `Graph` / `Node`, initializers (weights), support check, topological order | done |
 | `ops/` | Operator interface, registry and reference implementations; all math lives here | done (naive kernels) |
-| `runtime/` | Executor; later the thread pool and memory planner | planned |
+| `runtime/` | Sequential executor; later the thread pool and memory planner | in progress |
 
 ## Build targets
 
@@ -26,13 +26,13 @@ Everything except the command-line tool lives in a single static library, `engin
 | --- | --- | --- |
 | `engine_core` | static library | Exposes `src/` as a PUBLIC include directory, so headers are included as `"tensor/storage.hpp"` |
 | `engine_warnings` | INTERFACE library | Carries `-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor`; linked PRIVATE so warnings apply only to our own sources |
-| `onnx_proto` | static library *(planned)* | Generated from `proto/onnx.proto`; linked PRIVATE to `engine_core` |
-| `engine_tests` | executable | GoogleTest unit tests from `tests/`; built when `ENGINE_BUILD_TESTS` is on |
-| `engine_cli` | executable *(planned)* | Command-line tool for running a model |
+| `onnx_proto` | static library | Generated from `proto/onnx.proto` with `protobuf_generate`; output stays in the build directory; linked PRIVATE to `engine_core` |
+| `engine_tests` | executable | GoogleTest unit tests from `tests/`; built when `ENGINE_BUILD_TESTS` is on. Links `onnx_proto` directly to build test models in memory |
+| `engine_cli` | executable | Command-line tool in `cli/`: `inspect` and `run` |
 
 ### Protobuf isolation
 
-Protobuf is an implementation detail of the loader. `onnx_proto` is linked to `engine_core` as **PRIVATE**, and no public header includes a generated `.pb.h` file. As a result:
+Protobuf is an implementation detail of the loader. `onnx_proto` is linked to `engine_core` as **PRIVATE**, and only `loader/onnx_loader.cpp` includes the generated `onnx.pb.h`. As a result:
 
 - consumers of `engine_core` never see protobuf types or need its include paths;
 - the rest of the engine works only with its own graph and tensor types;
@@ -43,6 +43,72 @@ Protobuf is found with `find_package(Protobuf CONFIG REQUIRED)`. CONFIG mode is 
 ### SIMD flags
 
 When `ENGINE_ENABLE_AVX2` is on, `engine_core` is compiled with `-mavx2 -mfma` and `ENGINE_HAS_AVX2=1`. These are PRIVATE to `engine_core`. Intrinsics must therefore only appear in `.cpp` files: if an inline function in a header were compiled with different flags in different translation units, that would be an ODR violation.
+
+## Model representation and loading
+
+### IR (`graph/graph.hpp`)
+
+The loader converts the protobuf messages into the engine's own types, so nothing after the loader depends on protobuf:
+
+- `Model`: IR version, producer, opset imports (domain → version, with `""` for the default ONNX domain; `"ai.onnx"` is normalized to `""`) and the `Graph`.
+- `Graph`: name, inputs, outputs, initializers (`std::map<std::string, Tensor>`) and nodes in file order.
+- `Node`: name, `op_type`, domain, input and output value names (`""` marks an omitted optional input) and `Attributes`.
+- `ValueInfo`: name, dtype and declared shape. Each `Dim` is either a fixed size or unknown (`value == -1`), optionally with a symbolic name such as `"batch"`. A missing shape is `std::nullopt` (rank unknown), which differs from an empty shape (a scalar).
+
+Before IR version 4 every initializer also had to be listed as a graph input. The loader drops those, so `Graph::inputs` holds only the values the caller provides.
+
+### Loader (`loader/onnx_loader.hpp`)
+
+`load_onnx(path)` reads a file and `parse_onnx(bytes)` parses serialized `ModelProto` bytes. Every failure throws `OnnxLoadError` with the tensor, node or attribute involved in the message.
+
+- **Tensors.** A `TensorProto` holds its data either in `raw_data` (packed little-endian bytes, what exporters usually write) or in a typed repeated field (`float_data`, `int64_data`). Both are read, and the size must match the shape exactly. `raw_data` is copied with `memcpy`, which is only correct on a little-endian host; a `static_assert` checks this. Supported element types are `FLOAT` and `INT64`; anything else, external data and segmented tensors throw.
+- **Attributes.** `FLOAT`, `INT`, `STRING`, `INTS`, `FLOATS` and `TENSOR` (the value of a `Constant` node) become `Attributes` entries. Graph, sparse-tensor and type attributes throw.
+- Files over 2 GiB are rejected: that is protobuf's message size limit, and such models keep their weights in external data.
+
+### Loading vs. support
+
+Loading only parses. Whether the engine can run the model is a separate question, answered by `check_model(model, registry)`, which returns a list of problems (empty means supported):
+
+- the default-domain opset is missing or older than `kMinSupportedOpset` (13; Softmax and Reshape changed meaning before it);
+- an operator is not in the registry, or comes from another domain such as `com.microsoft`. Each one is reported once with its node count.
+
+Keeping the two apart lets `engine_cli inspect` show the structure of a model the engine cannot run yet.
+
+### Test models
+
+Test models are written by hand in protobuf text format (`tests/data/*.txtpb`) and encoded to `.onnx` at build time with `protoc --encode=onnx.ModelProto`, through a small CMake script (`tests/encode_textproto.cmake`) so that the redirection works the same on every platform. The fixtures stay readable and reviewable, and no binary model is committed (`*.onnx` is in `.gitignore`).
+
+## Execution
+
+### Topological order
+
+`topological_order(graph)` (in `graph/`) uses Kahn's algorithm. A value is available from the start if it is a graph input or an initializer; every other input must be produced by exactly one node. Each node counts how many of its inputs are still waiting for their producer, and a node whose count reaches zero is ready. Ready nodes are taken from a min-heap, so the lowest file index runs first and a graph that is already sorted keeps its order. It throws `GraphError` for an input nobody defines, a value defined twice, or a cycle (naming the nodes involved).
+
+### Executor (`runtime/executor.hpp`)
+
+`Executor(model, registry)` does all planning once:
+
+1. `check_model` must report no problems, otherwise `ExecutionError` lists them.
+2. The topological order is computed, and every node's `Op` is looked up in the registry (the registry must outlive the executor).
+3. Every graph output must be defined somewhere.
+4. **Release plan:** for every value a node produces, the last step that reads it. After that step the value is dropped from the value table. Graph outputs are never dropped; graph inputs and initializers are owned elsewhere and are not tracked.
+
+`run(inputs)` then only executes the plan:
+
+- Inputs are checked against the declared graph inputs: none missing, none unknown, the declared dtype, and every known dim of the declared shape (a symbolic dim such as `batch` accepts any size).
+- The value table maps names to tensors. It starts with the initializers and inputs; copying a `Tensor` only copies a `shared_ptr`, and erasing an entry frees the storage once nothing else refers to it. That is how the release plan turns into freed memory.
+- Each node gathers its inputs from the table, runs its `Op`, and stores its outputs. Trailing omitted optional inputs (`""`) shorten the input list. An operator error is rethrown as `ExecutionError` prefixed with the node, e.g. `node 'fc2' (Gemm): ...`.
+
+`run` is `const` and keeps no state between calls, so one executor can run any number of batches of any size.
+
+### Command line
+
+- `engine_cli inspect <model.onnx>` prints the structure of a model and the result of `check_model`.
+- `engine_cli run <model.onnx> <test_data_dir>` reads the ONNX test-data layout: `input_N.pb` (serialized `TensorProto`s, fed to the graph inputs in order) and optional reference outputs `output_N.pb`. It prints the time of the run, and for each output with a reference the largest absolute difference (it must be at most `1e-4`) and, for 2-D outputs, the predicted classes. It exits with 1 on any mismatch.
+
+### Reference model
+
+`tools/export_mnist_mlp.py` trains a 784 → 128 → 64 → 10 MLP for one epoch on MNIST (about 95% test accuracy), exports it with PyTorch's dynamo exporter (opset 20: Reshape, Gemm, Relu) and writes onnxruntime's logits for the first 16 test images. It passes `external_data=False`, because the exporter otherwise puts the weights in a separate `.onnx.data` file, which the loader does not read. The model and its references are generated together into `models/` (not committed); the `MnistMlpMatchesOnnxRuntime` test is skipped when they are missing.
 
 ## Tensor memory model
 
@@ -178,5 +244,5 @@ It subtracts the maximum of each row before `exp`. Softmax does not change when 
 
 ## Verification
 
-- **Correctness:** outputs are compared against onnxruntime's outputs for the same model and inputs, in GoogleTest tests.
+- **Correctness:** outputs are compared against onnxruntime's outputs for the same model and inputs, in GoogleTest tests (`ExecutorTest.*MatchesOnnxRuntime`) and with `engine_cli run`.
 - **Performance:** measured with Google Benchmark, always in release builds.

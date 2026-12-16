@@ -7,7 +7,7 @@
 | C++ compiler | GCC 15.2 (Windows), Apple clang 21 (macOS) | Any C++20 compiler should work |
 | CMake | 4.2.1 | ≥ 3.25 is needed for presets version 6 |
 | Ninja | 1.13.2 | Generator used by the presets |
-| Protobuf | protoc 33.1 | Found in CONFIG mode (pulls in abseil) |
+| Protobuf | protoc 33.1 (Windows), 36.2 (macOS) | Found in CONFIG mode (pulls in abseil); `protoc` also encodes the text-format test models |
 | GoogleTest | 1.17.0 | Found in CONFIG mode; only needed when `ENGINE_BUILD_TESTS=ON` |
 | Google Benchmark | — | Only needed when `ENGINE_BUILD_BENCHMARKS=ON` |
 
@@ -77,6 +77,19 @@ Options can be overridden at configure time:
 cmake --preset macos-release -DENGINE_BUILD_TESTS=OFF
 ```
 
+## Python tools
+
+`tools/` holds Python scripts that produce reference models and outputs. They run in their own virtual environment, `tools/.venv` (ignored by git), created with [uv](https://docs.astral.sh/uv/) and Python 3.12 (PyTorch publishes wheels for it; very new Python versions can lag behind):
+
+```sh
+brew install uv
+uv venv --python 3.12 tools/.venv
+uv pip install --python tools/.venv/bin/python -r tools/requirements.txt
+tools/.venv/bin/python -I tools/export_mnist_mlp.py
+```
+
+`tools/requirements.txt` pins the versions the references were made with (PyTorch, onnx, onnxscript, onnxruntime, numpy). The export script downloads MNIST once (about 11 MB) into `models/mnist_data/` and writes the model and reference data to `models/mnist_mlp/`. Neither is committed.
+
 ## VS Code
 
 The repository includes `.vscode/settings.json`, which:
@@ -93,6 +106,12 @@ The build directory was configured by another CMake installation. Delete `build/
 
 **macOS: `ld: tapi error: malformed file ... unknown architecture` while configuring.**
 The default SDK is newer than the installed Command Line Tools (for example SDK 27 with Command Line Tools 26), so the linker cannot read it. Install the matching Command Line Tools from System Settings → Software Update (or `softwareupdate --list` / `softwareupdate --install "<label>"`), then delete `build/<preset>` and configure again. As a temporary workaround, point at the older SDK: `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`.
+
+**AddressSanitizer: tests that touch protobuf crash with `SEGV on unknown address` inside `ParseFromArray`.**
+The Homebrew/MSYS2 protobuf library is built without ASan, but with `-fsanitize=address` the protobuf headers switch to a different layout for generated message data (`PROTOBUF_MESSAGE_GLOBALS`, enabled by `ABSL_HAVE_ADDRESS_SANITIZER`), so generated code and the library disagree. Add `-DPROTOBUF_MESSAGE_GLOBALS_TEMPORARY_OPTOUT` to the sanitizer build's compile flags. UBSan alone is not affected.
+
+**AddressSanitizer: `container-overflow` in `google::protobuf::RepeatedField` when loading a file.**
+The same mix of instrumented and uninstrumented code: our code checks the container annotations that protobuf's headers use under ASan, but the uninstrumented library that parsed the file never set them. This is a known false positive; run with `ASAN_OPTIONS=detect_container_overflow=0`.
 
 **Windows: `Could NOT find ZLIB` while configuring.**
 This came from configuring with a non-MSYS2 CMake. With MSYS2's CMake, zlib is found automatically. If it still appears, install `mingw-w64-ucrt-x86_64-zlib`.

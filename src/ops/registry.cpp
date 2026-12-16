@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "ops/constant.hpp"
 #include "ops/elementwise.hpp"
 #include "ops/matmul.hpp"
 #include "ops/shape_ops.hpp"
@@ -55,5 +56,6 @@ namespace engine
         register_matmul_ops(registry);
         register_shape_ops(registry);
         register_softmax_ops(registry);
+        register_constant_ops(registry);
     }
 }

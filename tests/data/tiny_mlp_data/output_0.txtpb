@@ -1,0 +1,9 @@
+# proto-file: proto/onnx.proto
+# proto-message: onnx.TensorProto
+# onnxruntime 1.32.0's output "probs" for input_0 (float32, printed with 8 significant digits).
+name: "probs"
+data_type: 1
+dims: 2
+dims: 2
+float_data: [0.99986863, 0.00013135167,
+             0.96847677, 0.031523217]

@@ -18,17 +18,25 @@ Each milestone ends with something that can be verified: a test against a refere
   - [x] Softmax (opset 13 single-axis semantics, numerically stable: subtract the max).
 - [x] Unit tests with GoogleTest for `Storage`, `DType`, `Tensor` and the operators.
 
-## 2. ONNX loader — *planned*
+## 2. ONNX loader — *done*
 
-- Generate the `onnx_proto` library from `proto/onnx.proto`.
-- Parse a `.onnx` file: graph inputs and outputs, nodes, attributes and initializers (weights).
-- Convert initializers into engine tensors. Protobuf types stay inside `loader/`.
+- [x] Generate the `onnx_proto` library from `proto/onnx.proto` (ONNX v1.23.2).
+- [x] Own IR (`Model`, `Graph`, `Node`, `ValueInfo`) with no protobuf types in public headers.
+- [x] Parse a `.onnx` file: graph inputs and outputs, nodes, attributes and initializers (weights).
+- [x] Convert initializers into engine tensors, from `raw_data` or typed fields. Protobuf types stay inside `loader/`.
+- [x] Read the opset and report unsupported operators clearly (`check_model`).
+- [x] `engine_cli inspect <model.onnx>`.
+- [x] Test models as text-format protobuf in `tests/data/`, encoded to `.onnx` at build time.
+- [x] Python `tools/`: train and export a PyTorch MNIST MLP and store onnxruntime reference outputs.
+- [x] `load_tensor` for ONNX test data (`input_N.pb`, `output_N.pb`).
 
-## 3. Graph and executor — *planned*
+## 3. Graph and executor — *done*
 
-- Graph representation with topological ordering.
-- A sequential executor that runs nodes in order.
-- **Target:** an MNIST MLP runs end to end and its outputs match onnxruntime.
+- [x] Topological ordering (Kahn's algorithm) with clear errors for undefined values, duplicate definitions and cycles.
+- [x] A sequential executor: name → tensor value table, operators looked up once from the registry, intermediate values freed after their last use.
+- [x] `Constant` operator.
+- [x] `engine_cli run <model.onnx> <test_data_dir>`, comparing against reference outputs.
+- [x] **Target:** an MNIST MLP (trained, exported from PyTorch with the dynamo exporter, opset 20) runs end to end; its logits match onnxruntime within 1e-4 and the predicted classes are the same. Suggested tag: `v0.1-mlp`.
 
 ## 4. CNN operators — *planned*
 

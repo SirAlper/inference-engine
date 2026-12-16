@@ -1,0 +1,9 @@
+# proto-file: proto/onnx.proto
+# proto-message: onnx.TensorProto
+# Input x for tiny_mlp: two rows of four features.
+name: "x"
+data_type: 1
+dims: 2
+dims: 4
+float_data: [1, 2, 3, 4,
+             -1, 0.5, -0.5, 2]

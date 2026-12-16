@@ -56,9 +56,9 @@ find_package(Protobuf CONFIG REQUIRED)
 # ---------------------------------------------------------
 #  Subdirectories
 # ---------------------------------------------------------
-# TODO: enable once proto/onnx.proto is added (ONNX loader step)
-# add_subdirectory(proto)
+add_subdirectory(proto)
 add_subdirectory(src)
+add_subdirectory(cli)
 
 if(ENGINE_BUILD_TESTS)
     enable_testing()

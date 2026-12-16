@@ -10,15 +10,19 @@
 #include <variant>
 #include <vector>
 
+#include "tensor/tensor.hpp"
+
 namespace engine
 {
     // One node attribute. The alternatives mirror the ONNX attribute kinds
-    // the engine needs: INT, FLOAT, STRING, INTS and FLOATS.
+    // the engine needs: INT, FLOAT, STRING, INTS, FLOATS and TENSOR
+    // (the value of a Constant node).
     using AttrValue = std::variant<std::int64_t,
                                    float,
                                    std::string,
                                    std::vector<std::int64_t>,
-                                   std::vector<float>>;
+                                   std::vector<float>,
+                                   Tensor>;
 
     // Named attributes of one node, such as Gemm's transA or Softmax's axis.
     class Attributes
