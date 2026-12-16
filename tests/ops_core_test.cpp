@@ -103,11 +103,13 @@ TEST(OpRegistryTest, BuiltinOpsAreRegistered)
     engine::OpRegistry registry;
     engine::register_builtin_ops(registry);
 
-    for(const char* name : {"Add", "Sub", "Mul", "Div", "Relu"})
+    for(const char* name : {"Add", "Sub", "Mul", "Div", "Relu", "Clip", "MatMul", "Gemm", "Reshape", "Flatten",
+                             "Transpose", "Concat", "Softmax", "Constant", "Conv", "MaxPool", "AveragePool",
+                             "GlobalAveragePool", "ReduceMean", "BatchNormalization"})
     {
         EXPECT_TRUE(registry.contains(name)) << name;
     }
-    EXPECT_FALSE(registry.contains("Conv"));
+    EXPECT_FALSE(registry.contains("LSTM"));
 }
 
 TEST(OpRegistryTest, UnknownOpThrowsWithItsName)
@@ -117,12 +119,12 @@ TEST(OpRegistryTest, UnknownOpThrowsWithItsName)
 
     try
     {
-        registry.get("Conv");
+        registry.get("LSTM");
         FAIL() << "expected std::invalid_argument";
     }
     catch(const std::invalid_argument& e)
     {
-        EXPECT_NE(std::string(e.what()).find("Conv"), std::string::npos);
+        EXPECT_NE(std::string(e.what()).find("LSTM"), std::string::npos);
     }
 }
 

@@ -38,10 +38,14 @@ Each milestone ends with something that can be verified: a test against a refere
 - [x] `engine_cli run <model.onnx> <test_data_dir>`, comparing against reference outputs.
 - [x] **Target:** an MNIST MLP (trained, exported from PyTorch with the dynamo exporter, opset 20) runs end to end; its logits match onnxruntime within 1e-4 and the predicted classes are the same. Suggested tag: `v0.1-mlp`.
 
-## 4. CNN operators — *planned*
+## 4. CNN operators — *done*
 
-- Conv, MaxPool / AveragePool, BatchNormalization and the other operators these models need.
-- **Target:** ResNet-18 and MobileNet run end to end and match onnxruntime.
+- [x] Conv (2-D): a direct reference kernel and im2col + GEMM, tested against each other on random shapes; groups and depthwise, dilation, `pads`, `auto_pad`.
+- [x] MaxPool, AveragePool (`ceil_mode`, `count_include_pad`, dilation), GlobalAveragePool, ReduceMean.
+- [x] BatchNormalization (inference), Concat, Clip.
+- [x] `engine_cli check <model_dir>`: every test data set, outputs within 1e-4 and the same top-5 classes.
+- [x] `tools/export_cnn.py`: pretrained torchvision models with onnxruntime references.
+- [x] **Target:** ResNet-18 and MobileNetV2 run end to end; the largest logit difference from onnxruntime is about 1e-5 and the top-5 classes match. Suggested tag: `v0.2-cnn`.
 
 ## 5. Optimization — *planned*
 

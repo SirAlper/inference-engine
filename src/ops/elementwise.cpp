@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -204,6 +205,71 @@ namespace engine
                 std::string name_;
         };
 
+        // Clip(x, min, max): min and max are optional scalar inputs (since opset 11).
+        // A missing bound does not limit. Applied as max first, then min, so that
+        // when min > max every value becomes max, as the ONNX spec requires.
+        class ClipOp final : public Op
+        {
+            public:
+                std::vector<TensorSpec> infer(std::span<const TensorSpec> inputs,
+                                              const Attributes&) const override
+                {
+                    if(inputs.empty() || inputs.size() > 3)
+                    {
+                        throw std::invalid_argument("Clip: expected 1 to 3 inputs, got " +
+                                                    std::to_string(inputs.size()));
+                    }
+                    for(std::size_t i = 1; i < inputs.size(); i++)
+                    {
+                        expect_dtype("Clip", inputs[i].dtype, inputs[0].dtype);
+                        if(shape_numel(inputs[i].shape) != 1)
+                        {
+                            throw std::invalid_argument("Clip: min and max must be scalars, got " +
+                                                        format_shape(inputs[i].shape));
+                        }
+                    }
+                    return {TensorSpec(inputs[0].shape, inputs[0].dtype)};
+                }
+
+                std::vector<Tensor> run(std::span<const Tensor> inputs,
+                                        const Attributes& attrs) const override
+                {
+                    std::vector<TensorSpec> specs;
+                    for(const Tensor& in : inputs)
+                    {
+                        specs.push_back(spec_of(in));
+                    }
+                    infer(specs, attrs);
+
+                    Tensor out = Tensor::empty(inputs[0].shape(), inputs[0].dtype());
+                    switch(inputs[0].dtype())
+                    {
+                        case DType::Float32:
+                            clip<float>(inputs, out);
+                            break;
+                        case DType::Int64:
+                            clip<std::int64_t>(inputs, out);
+                            break;
+                    }
+                    return {out};
+                }
+
+            private:
+                template <typename T>
+                static void clip(std::span<const Tensor> inputs, Tensor& out)
+                {
+                    const T lo = inputs.size() > 1 ? inputs[1].contiguous().data<T>()[0]
+                                                   : std::numeric_limits<T>::lowest();
+                    const T hi = inputs.size() > 2 ? inputs[2].contiguous().data<T>()[0]
+                                                   : std::numeric_limits<T>::max();
+                    unary_kernel<T>(inputs[0], out, [lo, hi](T x)
+                    {
+                        const T v = x < lo ? lo : x;
+                        return v > hi ? hi : v;
+                    });
+                }
+        };
+
         template <typename F>
         void add_binary(OpRegistry& registry, const char* name)
         {
@@ -218,5 +284,6 @@ namespace engine
         add_binary<MulFn>(registry, "Mul");
         add_binary<DivFn>(registry, "Div");
         registry.add("Relu", std::make_unique<UnaryOp<ReluFn>>("Relu"));
+        registry.add("Clip", std::make_unique<ClipOp>());
     }
 }

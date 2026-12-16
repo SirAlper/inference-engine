@@ -4,8 +4,12 @@
 #include <utility>
 
 #include "ops/constant.hpp"
+#include "ops/conv.hpp"
 #include "ops/elementwise.hpp"
 #include "ops/matmul.hpp"
+#include "ops/normalization.hpp"
+#include "ops/pool.hpp"
+#include "ops/reduce.hpp"
 #include "ops/shape_ops.hpp"
 #include "ops/softmax.hpp"
 
@@ -57,5 +61,9 @@ namespace engine
         register_shape_ops(registry);
         register_softmax_ops(registry);
         register_constant_ops(registry);
+        register_conv_ops(registry);
+        register_pool_ops(registry);
+        register_reduce_ops(registry);
+        register_normalization_ops(registry);
     }
 }

@@ -12,6 +12,11 @@ add_library(engine_core STATIC
     ops/shape_ops.cpp
     ops/softmax.cpp
     ops/constant.cpp
+    ops/window.cpp
+    ops/conv.cpp
+    ops/pool.cpp
+    ops/reduce.cpp
+    ops/normalization.cpp
     graph/graph.cpp
     loader/onnx_loader.cpp
     runtime/executor.cpp

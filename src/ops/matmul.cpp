@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ops/broadcast.hpp"
+#include "ops/gemm_kernel.hpp"
 #include "ops/registry.hpp"
 
 namespace engine
@@ -17,51 +18,6 @@ namespace engine
     namespace
     {
         using Shape = std::vector<std::int64_t>;
-
-        // A 2-D matrix inside a tensor's storage: element (r, c) is at
-        // data[offset + r * row_stride + c * col_stride]. Any layout (row-major,
-        // transposed, broadcast with stride 0) is just a different pair of strides.
-        // The offset is kept as an integer and only added at access time, so an
-        // empty tensor's null data pointer is never offset.
-        template <typename T>
-        struct StridedMatrix
-        {
-            const T* data;
-            std::int64_t offset;
-            std::int64_t row_stride;
-            std::int64_t col_stride;
-
-            T at(std::int64_t r, std::int64_t c) const
-            {
-                return data[offset + r * row_stride + c * col_stride];
-            }
-        };
-
-        // out (M x N, row-major, contiguous) = a (M x K) * b (K x N).
-        // Loop order i-k-j: the inner loop walks one row of b and one row of out,
-        // which are contiguous in the common case. The naive i-j-k order walks a
-        // column of b instead and misses the cache on every step.
-        template <typename T>
-        void matmul_2d(const StridedMatrix<T>& a, const StridedMatrix<T>& b, T* out,
-                       std::int64_t m, std::int64_t k, std::int64_t n)
-        {
-            for(std::int64_t i = 0; i < m; i++)
-            {
-                T* row = out + i * n;
-                for(std::int64_t j = 0; j < n; j++)
-                {
-                    row[j] = T{0};
-                }
-                for(std::int64_t p = 0; p < k; p++)
-                {
-                    const T a_ip = a.at(i, p);
-                    for(std::int64_t j = 0; j < n; j++)
-                    {
-                        row[j] += a_ip * b.at(p, j);
-                    }
-                }
-            }
-        }
 
         // How MatMul sees one operand: leading batch dims plus a matrix.
         // A 1-D operand is promoted as NumPy does: on the left {K} -> {1, K},
@@ -168,14 +124,14 @@ namespace engine
                     const Shape sb = broadcast_strides(ob.batch_shape, ob.batch_strides, batch);
                     const std::int64_t batch_count = shape_numel(batch);
 
-                    StridedMatrix<T> ma{a.data<T>(), 0, oa.row_stride, oa.col_stride};
-                    StridedMatrix<T> mb{b.data<T>(), 0, ob.row_stride, ob.col_stride};
+                    detail::StridedMatrix<T> ma{a.data<T>(), 0, oa.row_stride, oa.col_stride};
+                    detail::StridedMatrix<T> mb{b.data<T>(), 0, ob.row_stride, ob.col_stride};
                     T* po = out.data<T>();
 
                     Shape index(batch.size(), 0);
                     for(std::int64_t bi = 0; bi < batch_count; bi++)
                     {
-                        matmul_2d(ma, mb, po + bi * m * n, m, k, n);
+                        detail::matmul_2d(ma, mb, po + bi * m * n, m, k, n);
 
                         for(std::size_t d = batch.size(); d-- > 0;)
                         {
@@ -263,8 +219,8 @@ namespace engine
 
                     Tensor out = Tensor::empty(out_spec.shape, DType::Float32);
                     float* po = out.data<float>();
-                    matmul_2d(StridedMatrix<float>{a.data<float>(), 0, a.strides()[0], a.strides()[1]},
-                              StridedMatrix<float>{b.data<float>(), 0, b.strides()[0], b.strides()[1]},
+                    detail::matmul_2d(detail::StridedMatrix<float>{a.data<float>(), 0, a.strides()[0], a.strides()[1]},
+                              detail::StridedMatrix<float>{b.data<float>(), 0, b.strides()[0], b.strides()[1]},
                               po, m, k, n);
 
                     const float alpha = attrs.get_or<float>("alpha", 1.0f);
@@ -274,7 +230,7 @@ namespace engine
                     {
                         const Tensor& c = inputs[2];
                         const Shape sc = broadcast_strides(c.shape(), c.strides(), out_spec.shape);
-                        const StridedMatrix<float> mc{c.data<float>(), 0, sc[0], sc[1]};
+                        const detail::StridedMatrix<float> mc{c.data<float>(), 0, sc[0], sc[1]};
                         for(std::int64_t i = 0; i < m; i++)
                         {
                             for(std::int64_t j = 0; j < n; j++)

@@ -191,7 +191,7 @@ TEST_F(ExecutorTest, InvalidInputsAreRejected)
 
 TEST_F(ExecutorTest, UnsupportedModelIsRejectedUpFront)
 {
-    const engine::Model model = model_of({value("x")}, {"y"}, {node("c", "Conv", {"x"}, {"y"})});
+    const engine::Model model = model_of({value("x")}, {"y"}, {node("c", "LSTM", {"x"}, {"y"})});
 
     try
     {
@@ -200,7 +200,7 @@ TEST_F(ExecutorTest, UnsupportedModelIsRejectedUpFront)
     }
     catch(const engine::ExecutionError& e)
     {
-        EXPECT_NE(std::string(e.what()).find("unsupported operator Conv"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find("unsupported operator LSTM"), std::string::npos) << e.what();
     }
 }
 
@@ -295,3 +295,53 @@ TEST_F(ExecutorTest, MnistMlpMatchesOnnxRuntime)
     EXPECT_LT(max_abs_diff(logits, expected), 1e-4f);
     EXPECT_EQ(argmax_rows(logits), argmax_rows(expected));
 }
+
+// ---------------------------------------------------------
+//  Pretrained CNNs exported from torchvision (tools/export_cnn.py)
+// ---------------------------------------------------------
+
+namespace
+{
+    std::vector<std::vector<std::int64_t>> top5_rows(const engine::Tensor& t)
+    {
+        std::vector<std::vector<std::int64_t>> result;
+        const std::int64_t cols = t.shape()[1];
+        for(std::int64_t r = 0; r < t.shape()[0]; r++)
+        {
+            const float* row = t.data<float>() + r * cols;
+            std::vector<std::int64_t> index(static_cast<std::size_t>(cols));
+            for(std::int64_t c = 0; c < cols; c++)
+            {
+                index[static_cast<std::size_t>(c)] = c;
+            }
+            std::partial_sort(index.begin(), index.begin() + 5, index.end(),
+                              [row](std::int64_t a, std::int64_t b) { return row[a] > row[b]; });
+            index.resize(5);
+            result.push_back(index);
+        }
+        return result;
+    }
+
+    class CnnModelTest : public ExecutorTest, public ::testing::WithParamInterface<const char*> {};
+}
+
+TEST_P(CnnModelTest, MatchesOnnxRuntime)
+{
+    const std::filesystem::path dir = kModelsDir / GetParam();
+    if(!std::filesystem::exists(dir / "model.onnx"))
+    {
+        GTEST_SKIP() << "run tools/.venv/bin/python -I tools/export_cnn.py " << GetParam() << " to generate " << dir;
+    }
+
+    // The batch-1 set keeps the debug-build test short; engine_cli check runs every set.
+    const std::filesystem::path data = dir / "test_data_set_1";
+    const engine::Executor executor(engine::load_onnx(dir / "model.onnx"), registry_);
+    const engine::Tensor logits = executor.run({{"x", engine::load_tensor(data / "input_0.pb")}}).at("logits");
+    const engine::Tensor expected = engine::load_tensor(data / "output_0.pb");
+
+    ASSERT_EQ(logits.shape(), expected.shape());
+    EXPECT_LT(max_abs_diff(logits, expected), 1e-4f);
+    EXPECT_EQ(top5_rows(logits), top5_rows(expected));
+}
+
+INSTANTIATE_TEST_SUITE_P(Torchvision, CnnModelTest, ::testing::Values("resnet18", "mobilenet_v2"));

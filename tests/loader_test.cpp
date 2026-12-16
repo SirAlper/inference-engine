@@ -369,14 +369,14 @@ TEST_F(CheckModelTest, OldOrMissingOpsetIsReported)
 TEST_F(CheckModelTest, UnsupportedOperatorsAreCountedOnce)
 {
     onnx::ModelProto m = make_model();
-    add_node(m, "Conv", {"x", "w"}, {"a"});
-    add_node(m, "Conv", {"a", "w"}, {"b"});
+    add_node(m, "LSTM", {"x", "w"}, {"a"});
+    add_node(m, "LSTM", {"a", "w"}, {"b"});
     add_node(m, "Relu", {"b"}, {"c"});
     add_node(m, "FusedGemm", {"c"}, {"d"})->set_domain("com.microsoft");
 
     const std::vector<std::string> found = problems(m);
 
     ASSERT_EQ(found.size(), 2u);
-    EXPECT_EQ(found[0], "unsupported operator Conv (2 nodes)");
+    EXPECT_EQ(found[0], "unsupported operator LSTM (2 nodes)");
     EXPECT_EQ(found[1], "unsupported operator com.microsoft::FusedGemm (1 node)");
 }

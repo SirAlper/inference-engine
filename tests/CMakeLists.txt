@@ -13,6 +13,7 @@ add_executable(engine_tests
     loader_test.cpp
     graph_test.cpp
     executor_test.cpp
+    cnn_ops_test.cpp
 )
 
 # Tests build ONNX models in memory, so unlike engine_core's users they need onnx.pb.h.

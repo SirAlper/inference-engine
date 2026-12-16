@@ -106,9 +106,15 @@ Test models are written by hand in protobuf text format (`tests/data/*.txtpb`) a
 - `engine_cli inspect <model.onnx>` prints the structure of a model and the result of `check_model`.
 - `engine_cli run <model.onnx> <test_data_dir>` reads the ONNX test-data layout: `input_N.pb` (serialized `TensorProto`s, fed to the graph inputs in order) and optional reference outputs `output_N.pb`. It prints the time of the run, and for each output with a reference the largest absolute difference (it must be at most `1e-4`) and, for 2-D outputs, the predicted classes. It exits with 1 on any mismatch.
 
-### Reference model
+- `engine_cli check <model_dir>` runs `<model_dir>/model.onnx` on every `test_data_set_*` in the directory, one line per set.
+
+An output matches its reference when no value differs by more than `1e-4` and, for 2-D outputs (logits), the top-5 classes of every row are the same and in the same order.
+
+### Reference models
 
 `tools/export_mnist_mlp.py` trains a 784 → 128 → 64 → 10 MLP for one epoch on MNIST (about 95% test accuracy), exports it with PyTorch's dynamo exporter (opset 20: Reshape, Gemm, Relu) and writes onnxruntime's logits for the first 16 test images. It passes `external_data=False`, because the exporter otherwise puts the weights in a separate `.onnx.data` file, which the loader does not read. The model and its references are generated together into `models/` (not committed); the `MnistMlpMatchesOnnxRuntime` test is skipped when they are missing.
+
+`tools/export_cnn.py resnet18|mobilenet_v2` exports a torchvision model with its pretrained ImageNet weights, with two test data sets (batch 2 and batch 1) of random normalized images. The dynamo exporter folds every BatchNormalization into the preceding Conv's weights and writes global average pooling as `ReduceMean` over the spatial axes, so ResNet-18 needs Conv, Relu, MaxPool, Add, ReduceMean, Reshape and Gemm, and MobileNetV2 replaces Relu and MaxPool with Clip (ReLU6). The `CnnModelTest` tests check the batch-1 set of each and are skipped when the models are missing.
 
 ## Tensor memory model
 
@@ -241,6 +247,33 @@ Both share one kernel. A matrix inside a tensor is described by a base pointer, 
 `Softmax` normalizes along one axis (attribute `axis`, default -1), with the opset 13 semantics. Opsets 1–12 flattened every dim from `axis` onward instead, so the loader must check the model's opset. `float32` only.
 
 It subtracts the maximum of each row before `exp`. Softmax does not change when a constant is subtracted from every input, and with the max subtracted every exponent is `<= 0`, so `exp` stays in `(0, 1]`. Without it, an input of 1000 gives `exp(1000) = inf` and the result `inf / inf = nan`.
+
+### Convolution and pooling geometry
+
+`make_window2d` (`ops/window.hpp`) reads the window attributes shared by Conv, MaxPool and AveragePool: `kernel_shape`, `strides`, `dilations`, `pads`, `auto_pad` and (pools only) `ceil_mode`. Output pixel `(oh, ow)` reads input rows `oh * stride - pad_top + k * dilation` for `k = 0 .. kernel - 1`, and the same for columns. Only 2-D windows (NCHW tensors) are supported.
+
+- ONNX lists `pads` as every begin, then every end: `[top, left, bottom, right]`.
+- `auto_pad = SAME_UPPER / SAME_LOWER` pads so that `out = ceil(in / stride)`; an odd total puts the extra pixel at the end for UPPER and at the start for LOWER.
+- `ceil_mode` rounds the output size up, but drops a last window that would start past the input and the begin padding (as PyTorch and onnxruntime do).
+
+### Conv
+
+Conv takes `X {N, C, H, W}`, `W {M, C / group, kH, kW}` and an optional bias `{M}`. Each of the `group` groups convolves `C / group` input channels with `M / group` filters; depthwise convolution is `group = C`. Two kernels exist (`ops/conv.hpp`):
+
+- `conv2d_direct` is the definition written out as six nested loops. It is slow and only used as the reference in tests.
+- `conv2d_im2col`, the one the operator uses, copies every window of one image and group into a column of a matrix (`(C / group) * kH * kW` rows, one column per output pixel; padding becomes zeros). Then a single GEMM, `weights {M/group x K} * columns {K x pixels}`, computes all output pixels of that group. The copy costs memory, but it turns convolution into the one operation that tiling and SIMD will make fast in the optimization stage.
+
+A test runs both kernels on 60 random combinations of shapes, strides, dilations, paddings and groups (including depthwise) and requires them to agree.
+
+### Pooling, reduction, normalization
+
+- **MaxPool** takes the largest real input pixel in each window; padding never wins. `storage_order = 1` and the optional `Indices` output are not supported.
+- **AveragePool** divides by the number of real pixels in the window, or with `count_include_pad = 1` by the window positions inside the padded input. Positions that `ceil_mode` pushes past the end padding never count.
+- **GlobalAveragePool** averages every spatial dim: `{N, C, ...} -> {N, C, 1, ...}`.
+- **ReduceMean** reduces any set of axes, given as a constant input (opset 18+) or an attribute (before), with `keepdims` and `noop_with_empty_axes`. It accumulates through output strides that are 0 on reduced dims, which is broadcasting in reverse.
+- **BatchNormalization** (inference only) turns `scale * (x - mean) / sqrt(var + eps) + bias` into one multiply-add per element, `a * x + b`, with `a` and `b` computed once per channel. Folding `a` and `b` into the preceding Conv removes the op; that is the Conv+BN fusion of the optimization stage, and the dynamo exporter already does it.
+- **Concat** joins inputs along one axis, copying one contiguous block per input for each index of the outer dims.
+- **Clip** takes optional scalar `min` / `max` inputs. A `min` omitted while `max` is given (`Clip(x, "", max)`) is not supported yet, because the executor does not pass omitted inputs in the middle of the list.
 
 ## Verification
 

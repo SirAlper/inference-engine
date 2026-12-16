@@ -86,9 +86,11 @@ brew install uv
 uv venv --python 3.12 tools/.venv
 uv pip install --python tools/.venv/bin/python -r tools/requirements.txt
 tools/.venv/bin/python -I tools/export_mnist_mlp.py
+tools/.venv/bin/python -I tools/export_cnn.py resnet18
+tools/.venv/bin/python -I tools/export_cnn.py mobilenet_v2
 ```
 
-`tools/requirements.txt` pins the versions the references were made with (PyTorch, onnx, onnxscript, onnxruntime, numpy). The export script downloads MNIST once (about 11 MB) into `models/mnist_data/` and writes the model and reference data to `models/mnist_mlp/`. Neither is committed.
+`tools/requirements.txt` pins the versions the references were made with (PyTorch, torchvision, onnx, onnxscript, onnxruntime, numpy). `export_mnist_mlp.py` downloads MNIST once (about 11 MB) into `models/mnist_data/`; `export_cnn.py resnet18` and `export_cnn.py mobilenet_v2` download the pretrained weights once (about 45 MB and 14 MB) into `models/torch_cache/`. Models and reference data are written to `models/<name>/`. None of it is committed.
 
 ## VS Code
 

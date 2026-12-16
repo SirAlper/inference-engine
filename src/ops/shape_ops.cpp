@@ -1,5 +1,6 @@
 #include "ops/shape_ops.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -215,6 +216,99 @@ namespace engine
                     return {inputs[0].permute(permutation(attrs, inputs[0].shape().size())).contiguous()};
                 }
         };
+
+        // Joins tensors along one axis; every other dim must match.
+        class ConcatOp final : public Op
+        {
+            public:
+                std::vector<TensorSpec> infer(std::span<const TensorSpec> inputs,
+                                              const Attributes& attrs) const override
+                {
+                    if(inputs.empty())
+                    {
+                        throw std::invalid_argument("Concat: expected at least 1 input");
+                    }
+                    if(!attrs.has("axis"))
+                    {
+                        throw std::invalid_argument("Concat: the axis attribute is required");
+                    }
+
+                    const Shape& first = inputs[0].shape;
+                    const auto rank = static_cast<std::int64_t>(first.size());
+                    const auto axis = static_cast<std::size_t>(
+                        normalize_axis("Concat", attrs.get<std::int64_t>("axis"), rank));
+
+                    Shape out = first;
+                    out[axis] = 0;
+                    for(const TensorSpec& in : inputs)
+                    {
+                        expect_dtype("Concat", in.dtype, inputs[0].dtype);
+                        bool fits = in.shape.size() == first.size();
+                        for(std::size_t d = 0; fits && d < first.size(); d++)
+                        {
+                            fits = d == axis || in.shape[d] == first[d];
+                        }
+                        if(!fits)
+                        {
+                            throw std::invalid_argument("Concat: " + format_shape(in.shape) + " does not fit " +
+                                                        format_shape(first) + " on axis " + std::to_string(axis));
+                        }
+                        out[axis] += in.shape[axis];
+                    }
+                    return {TensorSpec(std::move(out), inputs[0].dtype)};
+                }
+
+                std::vector<Tensor> run(std::span<const Tensor> inputs,
+                                        const Attributes& attrs) const override
+                {
+                    std::vector<TensorSpec> specs;
+                    for(const Tensor& in : inputs)
+                    {
+                        specs.push_back(spec_of(in));
+                    }
+                    const TensorSpec out_spec = infer(specs, attrs).front();
+                    const auto axis = static_cast<std::size_t>(
+                        normalize_axis("Concat", attrs.get<std::int64_t>("axis"),
+                                       static_cast<std::int64_t>(out_spec.shape.size())));
+
+                    Tensor out = Tensor::empty(out_spec.shape, out_spec.dtype);
+                    switch(out_spec.dtype)
+                    {
+                        case DType::Float32:
+                            copy_parts<float>(inputs, out, axis);
+                            break;
+                        case DType::Int64:
+                            copy_parts<std::int64_t>(inputs, out, axis);
+                            break;
+                    }
+                    return {out};
+                }
+
+            private:
+                // Seen as {outer, axis * inner}: each input contributes one contiguous
+                // block per outer index, and the blocks of all inputs alternate in the output.
+                template <typename T>
+                static void copy_parts(std::span<const Tensor> inputs, Tensor& out, std::size_t axis)
+                {
+                    const std::span<const std::int64_t> dims(out.shape());
+                    const std::int64_t outer = shape_numel(dims.first(axis));
+                    const std::int64_t out_block = shape_numel(dims.subspan(axis));
+                    T* po = out.data<T>();
+
+                    std::int64_t position = 0;   // where this input's block starts within an output block
+                    for(const Tensor& in : inputs)
+                    {
+                        const Tensor c = in.contiguous();
+                        const std::int64_t block = c.shape()[axis] * shape_numel(std::span(c.shape()).subspan(axis + 1));
+                        const T* pi = c.data<T>();
+                        for(std::int64_t o = 0; o < outer; o++)
+                        {
+                            std::copy(pi + o * block, pi + (o + 1) * block, po + o * out_block + position);
+                        }
+                        position += block;
+                    }
+                }
+        };
     }
 
     void register_shape_ops(OpRegistry& registry)
@@ -222,5 +316,6 @@ namespace engine
         registry.add("Reshape", std::make_unique<ReshapeOp>());
         registry.add("Flatten", std::make_unique<FlattenOp>());
         registry.add("Transpose", std::make_unique<TransposeOp>());
+        registry.add("Concat", std::make_unique<ConcatOp>());
     }
 }
